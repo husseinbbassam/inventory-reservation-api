@@ -146,10 +146,12 @@ What stands out:
   paused for the run, and no other container was running.
 - **Use the numbers to compare strategies, not to predict production.** A real network makes each round trip longer,
   which costs the strategies with more round trips more.
-- **Unexplained slowdowns outside this run.** In two other runs, single `basket` rounds collapsed, at worst from about
-  2,200 to 89 orders per second. Each time it hit two strategies back to back, although they share neither a database
-  nor an API process, which points to a stall of the whole PC. One of the two runs had other work going on, the other
-  did not. All 36 repeat runs of that scenario and all 15 published ones were normal, and the cause was not found.
+- **Unexplained slowdowns outside this run.** In two other runs, one `basket` round collapsed for two strategies in a
+  row. In a full run with crash safety off, atomic fell to 89 orders per second (2,004 to 2,257 in its other rounds) and
+  pessimistic to 602 (1,658 to 2,006). In a one-second check with crash safety on, while other work ran on the PC,
+  optimistic fell to 28 and atomic to 450 (medians above: 934 and 1838). The strategies share neither a database nor an
+  API process, which points to a stall of the whole PC, but the cause was not found. A repeat of 36 `basket`
+  measurements with crash safety off and the 15 published ones showed no collapse.
 - **Closed loop:** a client waits for its answer before it sends the next order. Latency under a fixed arrival rate
   would look worse once the system is overloaded.
 
