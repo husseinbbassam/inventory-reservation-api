@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The API runs as its own process; the reference only makes sure it is built and copied here. -->
+    <ProjectReference Include="..\..\src\StockReservation\StockReservation.csproj" />
+  </ItemGroup>
+</Project>

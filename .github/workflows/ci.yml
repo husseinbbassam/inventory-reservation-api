@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet build -c Release
+      # The tests start their own PostgreSQL container; the runner image already has Docker.
+      - run: dotnet test -c Release --no-build
+      # One very short round, to keep the load test itself working. Its numbers mean nothing here.
+      - run: dotnet run -c Release --no-build --project bench/StockReservation.Bench -- --rounds 1 --seconds 1 --out ${{ runner.temp }}/bench
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --detach --wait
+      - run: curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://localhost:18473/health
+      - run: docker compose down --volumes
