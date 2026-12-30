@@ -20,6 +20,7 @@ var rounds = IntOption("--rounds", 5);
 var seconds = IntOption("--seconds", 5);
 var clients = IntOption("--clients", 64);
 var output = Option("--out") ?? Path.Combine("docs", "benchmark");
+var only = Option("--scenario");
 const double warmupSeconds = 1.5;
 const string postgresImage = "postgres:18.1-alpine";
 const int port = 18474;
@@ -32,9 +33,15 @@ Scenario[] scenarios =
     new("basket", "3 random SKUs out of 100", Skus: 100, LinesPerOrder: 3, UnitsPerSku: 100_000_000),
     new("sold-out", "the same SKU, with no stock left", Skus: 1, LinesPerOrder: 1, UnitsPerSku: 1),
 ];
+scenarios = [.. scenarios.Where(s => only is null || s.Name == only)];
 
-await using var postgres = new PostgreSqlBuilder(postgresImage).WithCommand("-c", "max_connections=200").Build();
+// Testcontainers turns crash safety off to speed up tests. A shop's database needs it, and it changes the
+// results, because the commit then waits for the disk while the stock row is still locked.
+await using var postgres = new PostgreSqlBuilder(postgresImage)
+    .WithCommand("-c", "fsync=on", "-c", "synchronous_commit=on", "-c", "full_page_writes=on", "-c", "max_connections=200")
+    .Build();
 await postgres.StartAsync();
+await AssertCrashSafeAsync();
 
 var runs = new List<Run>();
 var started = DateTimeOffset.Now;
@@ -59,6 +66,17 @@ await File.WriteAllTextAsync(Path.Combine(output, "runs.csv"), Csv(runs));
 await File.WriteAllTextAsync(Path.Combine(output, "summary.md"), await SummaryAsync());
 Console.WriteLine($"Wrote runs.csv and summary.md to {Path.GetFullPath(output)}");
 return;
+
+async Task AssertCrashSafeAsync()
+{
+    await using var connection = new NpgsqlConnection(postgres.GetConnectionString());
+    await connection.OpenAsync();
+    await using var command = new NpgsqlCommand(
+        "SELECT bool_and(setting = 'on') FROM pg_settings WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes')",
+        connection);
+    if (!(bool)(await command.ExecuteScalarAsync())!)
+        throw new InvalidOperationException("PostgreSQL must run with crash safety on.");
+}
 
 async Task<Run> RunAsync(int round, Scenario scenario, string strategy)
 {
@@ -100,7 +118,9 @@ async Task<Run> RunAsync(int round, Scenario scenario, string strategy)
                 var sentAt = clock.Elapsed;
                 using var response = await PostOrderAsync(http, scenario);
                 var doneAt = clock.Elapsed;
-                var attempts = int.Parse(response.Headers.GetValues("Reservation-Attempts").Single());
+                if (!response.Headers.TryGetValues("Reservation-Attempts", out var header))
+                    throw new InvalidOperationException($"{scenario.Name}/{strategy}: the API answered HTTP {(int)response.StatusCode}.");
+                var attempts = int.Parse(header.Single());
                 // Counted by completion time, so exactly `seconds` seconds of work are measured.
                 if (doneAt.TotalSeconds >= warmupSeconds && doneAt.TotalSeconds < end)
                     mine.Add(new((doneAt - sentAt).TotalMilliseconds, response.StatusCode, attempts));
@@ -247,7 +267,8 @@ async Task<string> SummaryAsync()
 
         - Load: {clients} clients in a closed loop, {warmupSeconds} s warm-up, then {seconds} s measured, {rounds} rounds
         - Client and API machine: {RuntimeInformation.OSDescription}, {Environment.ProcessorCount} logical CPUs, .NET {Environment.Version}
-        - Database: `{postgresImage}` in Docker, {await version.ExecuteScalarAsync()}
+        - Database: `{postgresImage}` in Docker, {await version.ExecuteScalarAsync()};
+          default settings except `max_connections=200`, so every commit is flushed to disk
 
         Each cell is the median of the rounds, with the lowest and highest round in brackets.
 
